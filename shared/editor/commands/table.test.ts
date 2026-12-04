@@ -1,5 +1,6 @@
 import type { Node } from "prosemirror-model";
 import type { Command, EditorState } from "prosemirror-state";
+import { vi } from "vitest";
 import {
   createEditorStateWithSelection,
   doc,
@@ -11,6 +12,7 @@ import { canMergeCells, getRowIndex } from "../queries/table";
 import {
   addRowAfter,
   deleteRows,
+  exportTable,
   mergeCellsAndCollapse,
   selectColumn,
   selectRow,
@@ -239,4 +241,111 @@ describe("merged cells", () => {
     expect(merged.childCount).toBe(2);
     expect(merged.textContent).toBe("AB");
   });
+});
+
+interface CapturedExport {
+  content: string;
+  type: string | undefined;
+  fileName: string;
+}
+
+/**
+ * Creates a state with a table containing the given rows of cell text.
+ *
+ * @param rows The text of each cell, row by row.
+ * @return The editor state with the selection inside the first cell.
+ */
+function createTableState(rows: string[][]): EditorState {
+  const testDoc = doc([
+    table(rows.map((row) => tr(row.map((cell) => td(cell))))),
+  ]);
+  return createEditorStateWithSelection(testDoc, 4);
+}
+
+/**
+ * Runs the exportTable command and returns the content, type and file name of
+ * the download it creates.
+ *
+ * @param state The editor state with the table to export.
+ * @param format The export format passed to the command.
+ * @return The captured content, Blob type and file name.
+ */
+function captureExport(state: EditorState, format: string): CapturedExport {
+  const captured: { parts: BlobPart[]; type: string | undefined } = {
+    parts: [],
+    type: undefined,
+  };
+  const anchor = { href: "", download: "", click: vi.fn() };
+
+  class CapturingBlob {
+    constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+      captured.parts = parts;
+      captured.type = options?.type;
+    }
+  }
+
+  vi.stubGlobal("Blob", CapturingBlob);
+  vi.stubGlobal("document", { createElement: () => anchor });
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, {
+      createObjectURL: () => "blob:csv",
+      revokeObjectURL: () => undefined,
+    })
+  );
+
+  exportTable({ fileName: "Doc.csv", format })(state, () => undefined);
+
+  return {
+    content: captured.parts.join(""),
+    type: captured.type,
+    fileName: anchor.download,
+  };
+}
+
+describe("exportTable", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("exports CSV without a byte order mark by default", () => {
+    const state = createTableState([
+      ["Name", "Value"],
+      ["Alpha", "1"],
+    ]);
+    const result = captureExport(state, "csv");
+
+    expect(result.content).toBe('"Name","Value"\n"Alpha","1"');
+    expect(result.type).toBe("text/csv;charset=utf-8;");
+    expect(result.fileName).toBe("Doc.csv");
+  });
+
+  it("prefixes the default export with one UTF-8 byte order mark for Excel", () => {
+    const state = createTableState([
+      ["Name", "Value"],
+      ["Alpha", "1"],
+    ]);
+    const csv = captureExport(state, "csv");
+    const excel = captureExport(state, "excel");
+    const excelBytes = new TextEncoder().encode(excel.content);
+    const csvBytes = new TextEncoder().encode(csv.content);
+
+    expect(excel.content).toBe(`\uFEFF${csv.content}`);
+    expect(Array.from(excelBytes.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(Array.from(excelBytes.subarray(3))).toEqual(Array.from(csvBytes));
+    expect(excel.type).toBe("text/csv;charset=utf-8");
+    expect(excel.fileName).toBe("Doc.csv");
+  });
+
+  it.each(["csv", "excel"])(
+    "round-trips Korean text and quoted cells containing commas in %s export",
+    (format) => {
+      const state = createTableState([["이름", 'Say "hi", ok']]);
+      const result = captureExport(state, format);
+
+      expect(result.content.replace(/^\uFEFF/, "")).toBe(
+        '"이름","Say ""hi"", ok"'
+      );
+    }
+  );
 });
