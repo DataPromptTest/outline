@@ -48,6 +48,12 @@ export default function tableMenuItems(ctx: SelectionContext): MenuItem[] {
       icon: <DownloadIcon />,
     },
     {
+      name: "exportTable",
+      label: t("Export as CSV for Excel"),
+      attrs: { format: "excel", fileName: `${window.document.title}.csv` },
+      icon: <DownloadIcon />,
+    },
+    {
       name: "separator",
     },
     {
