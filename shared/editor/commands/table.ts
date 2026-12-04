@@ -213,8 +213,22 @@ export function createTableInner(
   return types.table.createChecked(null, rows);
 }
 
+/**
+ * Byte order mark that makes Excel read a CSV file as UTF-8.
+ */
+const EXCEL_CSV_BOM = "\uFEFF";
+
+/**
+ * Creates a command that downloads the table at the selection as a CSV file.
+ *
+ * @param options The export options.
+ * @param options.fileName The name of the downloaded file.
+ * @param options.format The CSV flavour, "excel" prefixes a UTF-8 byte order mark.
+ * @return The command that performs the export.
+ */
 export function exportTable({
   fileName,
+  format,
 }: {
   format: string;
   fileName: string;
@@ -261,7 +275,11 @@ export function exportTable({
         )
         .join("\n");
 
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const isExcel = format === "excel";
+      const content = isExcel ? `${EXCEL_CSV_BOM}${csv}` : csv;
+      const blob = new Blob([content], {
+        type: isExcel ? "text/csv;charset=utf-8" : "text/csv;charset=utf-8;",
+      });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
